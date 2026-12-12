@@ -18,7 +18,7 @@ draft (revision 17) and is cited only as a target profile.
   `end_session_endpoint`; `backchannel_logout_supported: true`; `jwks_uri`.
 - A relying party MUST refuse a discovery document whose `issuer` differs from its configured issuer (string equality), and MUST refuse a non-`https` issuer outside
   the development mode.
-- Keys come from `jwks_uri`, cached; an unknown `kid` triggers one refresh at most every 30 seconds (the existing verifiers' rule); the cache is bounded in size and age.
+- Keys come from `jwks_uri`, cached; an unknown `kid` triggers one refresh at most every 30 seconds (the existing verifiers' rule); the cache is bounded in size and age: **a key set is trusted for at most one hour after the last successful fetch, and a verifier whose refresh fails past that bound refuses every token (fail closed; the caller answers 503 when it knows the provider is down), so a key withdrawn after a compromise is never trusted through an outage.** An operator who accepts the risk may lengthen the bound in configuration (`WithMaxAge`, `KeyCache::with_max_age`); the bound can never be switched off (FU-0271, 2026-12-12).
 
 ## 2. Access tokens (RFC 9068)
 

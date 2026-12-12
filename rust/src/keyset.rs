@@ -12,7 +12,7 @@ pub const MIN_REFRESH_SECS: i64 = 30;
 pub const MAX_AGE_SECS: i64 = 3600;
 
 /// A key set, when it was fetched, and when a fetch was last attempted.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct KeyCache {
     /// The keys, or `None` before the first successful fetch.
     set: Option<JwkSet>,
@@ -20,6 +20,15 @@ pub struct KeyCache {
     fetched_at: i64,
     /// When a fetch was last attempted, successful or not (the 30-second wait counts from here); `None` before the first attempt.
     attempted_at: Option<i64>,
+    /// How long a fetched set is trusted, in seconds (an hour unless the operator lengthened it with [`KeyCache::with_max_age`]).
+    max_age: i64,
+}
+
+impl Default for KeyCache {
+    /// An empty cache with the contract's one-hour bound (derived `Default` would give a bound of zero).
+    fn default() -> Self {
+        Self { set: None, fetched_at: 0, attempted_at: None, max_age: MAX_AGE_SECS }
+    }
 }
 
 impl KeyCache {
@@ -28,9 +37,19 @@ impl KeyCache {
         Self::default()
     }
 
-    /// The keys to verify with: the cached set while it is younger than an hour, otherwise none (the caller must fetch first).
+    /// A cache that trusts a fetched set for `secs` seconds instead of an hour: the operator's choice to keep sign-in working through a longer provider outage.
+    /// A value that is not positive is ignored, so the bound can never be switched off. Keys are still refused at this age (FU-0271).
+    #[must_use]
+    pub fn with_max_age(mut self, secs: i64) -> Self {
+        if secs > 0 {
+            self.max_age = secs;
+        }
+        self
+    }
+
+    /// The keys to verify with: the cached set while it is younger than the maximum age (an hour by default), otherwise none: a provider outage never extends it (the caller must fetch first).
     pub fn keys(&self, now: i64) -> Option<&JwkSet> {
-        self.set.as_ref().filter(|_| now - self.fetched_at < MAX_AGE_SECS)
+        self.set.as_ref().filter(|_| now - self.fetched_at < self.max_age)
     }
 
     /// Whether to fetch the key set now. `kid_known` says whether the token's key id is in the cached set.
@@ -43,7 +62,7 @@ impl KeyCache {
             // Never fetched: fetch.
             None => true,
             // Too old to trust: fetch whatever the token says.
-            Some(_) if now - self.fetched_at >= MAX_AGE_SECS => true,
+            Some(_) if now - self.fetched_at >= self.max_age => true,
             // Young enough: only a key id the set does not have asks for a fetch.
             Some(_) => !kid_known,
         }
@@ -100,5 +119,29 @@ mod tests {
         // But never faster than the minimum wait after a failed attempt.
         c.failed(MAX_AGE_SECS);
         assert!(!c.should_refresh(MAX_AGE_SECS + 5, true));
+    }
+
+    /// Through a provider outage the keys are served only until the bound, 72 hours later they are refused, and an operator's longer bound is honoured and still ends (FU-0271).
+    #[test]
+    fn an_outage_never_extends_the_bound() {
+        let mut c = KeyCache::new();
+        c.replace(set(), 0);
+        // Every refresh fails for three days, one attempt a minute.
+        let mut t = 60;
+        while t <= 72 * 3600 {
+            c.failed(t);
+            assert_eq!(c.keys(t).is_some(), t < MAX_AGE_SECS, "at {t}");
+            t += 60;
+        }
+        // The operator's bound: three hours, honoured and then refused; zero and negative values keep the hour.
+        let mut long = KeyCache::new().with_max_age(3 * 3600);
+        long.replace(set(), 0);
+        assert!(long.keys(2 * 3600).is_some());
+        assert!(long.keys(3 * 3600).is_none());
+        for bad in [0, -5] {
+            let mut c = KeyCache::new().with_max_age(bad);
+            c.replace(set(), 0);
+            assert!(c.keys(MAX_AGE_SECS).is_none(), "{bad}");
+        }
     }
 }

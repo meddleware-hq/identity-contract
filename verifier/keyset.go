@@ -1,4 +1,4 @@
-// The key cache (contract section 1): bounded in size and age, one refresh at most every 30 seconds, kept through a provider outage.
+// The key cache (contract section 1): bounded in size and age, one refresh at most every 30 seconds, kept through a provider outage only while the keys are younger than the maximum age.
 
 package verifier
 
@@ -68,16 +68,28 @@ type KeySetOption func(*KeySet)
 // WithClock sets the clock the cache uses.
 func WithClock(now func() time.Time) KeySetOption { return func(s *KeySet) { s.now = now } }
 
+// WithMaxAge sets how long a fetched key set is trusted (the contract's value is one hour). An operator who accepts the risk can lengthen it, so a provider
+// outage longer than an hour does not stop sign-in; a value that is not positive is ignored, so the bound can never be switched off.
+func WithMaxAge(d time.Duration) KeySetOption {
+	return func(s *KeySet) {
+		if d > 0 {
+			s.maxAge = d
+		}
+	}
+}
+
 // WithMinRefresh sets the least time between fetches (the contract's value is 30 seconds).
 func WithMinRefresh(d time.Duration) KeySetOption { return func(s *KeySet) { s.minRefresh = d } }
 
 // Key returns the key for a kid. A kid the cache does not hold triggers one fetch, but never more often than the minimum refresh
-// interval, so a flood of unknown kids cannot turn the verifier into a request amplifier. A cache older than the maximum age is refreshed first.
+// interval, so a flood of unknown kids cannot turn the verifier into a request amplifier. A cache older than the maximum age is refreshed first, and when
+// that refresh fails the old keys are NOT used: a key the provider withdrew after a compromise must not stay trusted through an outage (FU-0271).
 func (s *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	stale := s.keys == nil || now.Sub(s.fetchedAt) > s.maxAge
+	// At the maximum age the keys are no longer trusted (the Rust crate's `>=` too).
+	stale := s.keys == nil || now.Sub(s.fetchedAt) >= s.maxAge
 	if k, ok := s.keys[kid]; ok && !stale {
 		return k, nil
 	}
@@ -87,6 +99,10 @@ func (s *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		if err := s.refresh(ctx, now); err != nil && s.keys == nil {
 			return nil, err
 		}
+	}
+	// Still stale after the attempt (the provider could not be reached, or the 30-second wait forbade one): fail closed rather than serve old keys.
+	if s.keys == nil || now.Sub(s.fetchedAt) >= s.maxAge {
+		return nil, newError(CodeKey)
 	}
 	if k, ok := s.keys[kid]; ok {
 		return k, nil
@@ -110,8 +126,8 @@ func (s *KeySet) KeyFor(ctx context.Context, kid string, alg Algorithm) (crypto.
 	return key, nil
 }
 
-// refresh replaces the cache with a freshly fetched key set. A failed fetch keeps the old keys (a provider outage must not log everyone out
-// before the keys' own expiry), and a set that is too large or has no usable key is refused as a whole. The caller holds the lock.
+// refresh replaces the cache with a freshly fetched key set. A failed fetch keeps the old keys for the maximum age (a short provider outage must not log everyone out;
+// a longer one does, because `Key` refuses keys older than the bound), and a set that is too large or has no usable key is refused as a whole. The caller holds the lock.
 func (s *KeySet) refresh(ctx context.Context, now time.Time) error {
 	jwks, err := s.fetch(ctx)
 	if err != nil {

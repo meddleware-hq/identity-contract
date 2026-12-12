@@ -5,6 +5,12 @@ release is a patch bump, breaking changes included.
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-12
+
+### Changed
+- **The key cache fails closed at its age bound (FU-0271).** The Go `KeySet` served cached keys for as long as the provider was unreachable (72 hours reproduced); it now refuses every token once the keys are an hour old and a refresh cannot replace them, as the contract and the Rust crate already said. `WithMaxAge` (Go) and `KeyCache::with_max_age` (Rust) let an operator lengthen the bound; a value that is not positive is ignored. The Go bound is `>=` an hour like the Rust one (it was `>`).
+- Go 1.26.12 (toolchain and builder image): fixes GO-2026-7037 and GO-2026-7049 in `net/http`, which govulncheck reported against 1.26.11.
+
 ## [0.0.7] - 2026-12-10
 
 ### Added

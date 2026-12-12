@@ -59,7 +59,7 @@ func TestKeySetRefreshesWhenOld(t *testing.T) {
 	}
 }
 
-// TestKeySetKeepsOldKeysWhenTheProviderIsDown: a failed refresh does not drop the keys already held.
+// TestKeySetKeepsOldKeysWhenTheProviderIsDown: a failed refresh does not drop the keys already held while they are younger than the maximum age.
 func TestKeySetKeepsOldKeysWhenTheProviderIsDown(t *testing.T) {
 	a := newES256(t, "a")
 	clk := &clock{t: epoch}
@@ -81,6 +81,56 @@ func TestKeySetKeepsOldKeysWhenTheProviderIsDown(t *testing.T) {
 	empty := NewKeySet(func(context.Context) ([]JWK, error) { return nil, errors.New("down") })
 	_, err := empty.Key(context.Background(), "a")
 	wantCode(t, err, CodeKey)
+}
+
+// TestKeySetFailsClosedWhenTheOutageOutlastsTheMaximumAge: the keys held are served through a short outage and refused at the bound (FU-0271); an operator's longer bound is honoured and a bound that is not positive is ignored.
+func TestKeySetFailsClosedWhenTheOutageOutlastsTheMaximumAge(t *testing.T) {
+	a := newES256(t, "a")
+	run := func(opts ...KeySetOption) (*KeySet, *clock) {
+		clk := &clock{t: epoch}
+		down := false
+		ks := NewKeySet(func(context.Context) ([]JWK, error) {
+			if down {
+				return nil, errors.New("down")
+			}
+			return []JWK{a.jwk}, nil
+		}, append([]KeySetOption{WithClock(clk.now), WithMinRefresh(time.Second)}, opts...)...)
+		if _, err := ks.Key(context.Background(), "a"); err != nil {
+			t.Fatal(err)
+		}
+		down = true
+		return ks, clk
+	}
+	// The default bound is one hour: served just inside it, refused at it and 72 hours later (the case the audit reproduced).
+	ks, clk := run()
+	clk.t = epoch.Add(DefaultMaxAge - time.Second)
+	if _, err := ks.Key(context.Background(), "a"); err != nil {
+		t.Fatalf("just inside the bound: %v", err)
+	}
+	for _, d := range []time.Duration{DefaultMaxAge, 72 * time.Hour} {
+		clk.t = epoch.Add(d)
+		_, err := ks.Key(context.Background(), "a")
+		wantCode(t, err, CodeKey)
+	}
+	// A longer bound set by the operator is honoured, and still ends.
+	ks, clk = run(WithMaxAge(3 * time.Hour))
+	clk.t = epoch.Add(2 * time.Hour)
+	if _, err := ks.Key(context.Background(), "a"); err != nil {
+		t.Fatalf("inside the operator's bound: %v", err)
+	}
+	clk.t = epoch.Add(3 * time.Hour)
+	_, err := ks.Key(context.Background(), "a")
+	wantCode(t, err, CodeKey)
+	// Zero and negative values leave the one-hour bound in place.
+	ks, clk = run(WithMaxAge(0), WithMaxAge(-time.Hour))
+	clk.t = epoch.Add(DefaultMaxAge)
+	_, err = ks.Key(context.Background(), "a")
+	wantCode(t, err, CodeKey)
+	// The provider coming back restores service: the refresh succeeds and the keys are young again.
+	ok := NewKeySet(func(context.Context) ([]JWK, error) { return []JWK{a.jwk}, nil }, WithClock(clk.now))
+	if _, err := ok.Key(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestKeySetRefusesOversizedAndUnusableSets: too many keys, no kid, a private member, an encryption key and an unsupported curve.
