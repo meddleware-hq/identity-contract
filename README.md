@@ -16,7 +16,7 @@ passes the suite is a drop-in replacement. Licence: BSD Zero Clause ([0BSD](LICE
 ## Use
 
 ```go
-import "github.com/meddleware-org/identity-contract/verifier"
+import "github.com/meddleware-hq/identity-contract/verifier"
 
 // Once, at start-up: check the provider's discovery document and build the key cache from its jwks_uri.
 disc, err := verifier.FetchDiscovery(ctx, http.DefaultClient, os.Getenv("ISSUER"), false)
@@ -56,7 +56,7 @@ Which standards the verifier speaks and the tests that prove each are listed in 
 the AuthZEN request and cache, and session identifiers and cookies. It has no network, clock or storage of its own: the caller fetches the documents, passes `now`, and keeps the sessions. Consume it by git tag:
 
 ```toml
-meddleware-identity = { git = "https://github.com/meddleware-org/identity-contract", tag = "v0.0.9" }
+meddleware-identity = { git = "https://github.com/meddleware-hq/identity-contract", tag = "v0.0.9" }
 ```
 
 ```bash

@@ -7,7 +7,7 @@ edition = "2024"
 # The floor the consuming services build with (sqlx 0.9 needs 1.94).
 rust-version = "1.94"
 license = "0BSD"
-repository = "https://github.com/meddleware-org/identity-contract"
+repository = "https://github.com/meddleware-hq/identity-contract"
 description = "ID-token, logout-token, discovery, PKCE and AuthZEN logic of the Meddleware identity contract"
 # Consumed by git tag, never published to crates.io.
 publish = false

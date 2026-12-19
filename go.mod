@@ -1,4 +1,4 @@
-module github.com/meddleware-org/identity-contract
+module github.com/meddleware-hq/identity-contract
 
 go 1.26.6
 

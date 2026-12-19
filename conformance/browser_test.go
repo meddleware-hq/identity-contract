@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meddleware-org/identity-contract/verifier"
+	"github.com/meddleware-hq/identity-contract/verifier"
 )
 
 // artifacts is the JSON file the browser run writes.

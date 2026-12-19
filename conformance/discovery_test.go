@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/meddleware-org/identity-contract/verifier"
+	"github.com/meddleware-hq/identity-contract/verifier"
 )
 
 // TestDiscoveryMeetsTheContract fetches the provider's discovery document and checks it with the first-party verifier.
