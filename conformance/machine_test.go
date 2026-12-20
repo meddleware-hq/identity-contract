@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meddleware-org/identity-contract/verifier"
+	"github.com/meddleware-hq/identity-contract/verifier"
 )
 
 // tokenResponse is the part of a token endpoint answer the tests read.

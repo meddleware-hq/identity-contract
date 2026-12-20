@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/meddleware-org/identity-contract/authzen"
+	"github.com/meddleware-hq/identity-contract/authzen"
 )
 
 // pdp returns a client for the PDP at base (the store's base URL). When CONF_AUTHZEN_TOKEN is set it is sent as the Bearer token, as a PDP
