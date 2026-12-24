@@ -67,6 +67,7 @@ func token(header map[string]any, claims map[string]any, sign func([]byte) []byt
 	return in + "." + enc(sign([]byte(in)))
 }
 
+// main writes the vectors to standard output: the key set, then one case for each verdict and refusal code the contract names.
 func main() {
 	// RS256, 2048 bits (the smallest the contract accepts).
 	rk := must(rsa.GenerateKey(rand.Reader, 2048))
@@ -103,20 +104,26 @@ func main() {
 	esPriv["d"] = enc(ek.D.FillBytes(make([]byte, 32)))
 	keys := []jwk{rs.pub, es.pub, ed.pub, weak.pub, esAlg, rsEnc, esPriv}
 
+	// Every case carries the same claims: the vectors test the signature layer, not the claims, and exp is 2100-01-01 so no case expires.
 	claims := map[string]any{"iss": "https://idp.example", "sub": "user-1", "aud": "https://api.example", "iat": 1700000000, "exp": 4102444800}
+	// The algorithms a caller allows by default; one case narrows them.
 	all := []string{"RS256", "ES256", "EdDSA"}
+	// The header every case starts from; typ at+jwt is how an access token is marked (RFC 9068).
 	hdr := func(alg, kid string) map[string]any { return map[string]any{"alg": alg, "typ": "at+jwt", "kid": kid} }
+	// A token signed correctly by a signer, under the key id given.
 	good := func(s signer, kid string) string { return token(hdr(s.alg, kid), claims, s.sign) }
 
 	// A valid RS256 token to take apart in the tampering cases.
 	validRS := good(rs, "rs-1")
 	parts := func(t string) [3]string {
+		// Header, payload and signature, so one token's signature can be put on another payload.
 		var out [3]string
 		i, j := indexDot(t)
 		out[0], out[1], out[2] = t[:i], t[i+1:j], t[j+1:]
 		return out
 	}
 	vp := parts(validRS)
+	// A second payload (another subject) that the valid signature does not cover.
 	otherClaims := enc(must(json.Marshal(map[string]any{"iss": "https://idp.example", "sub": "admin", "aud": "https://api.example", "exp": 4102444800})))
 
 	// The key bytes an attacker would use as an HMAC secret in an algorithm-confusion forgery: the public key as published.
@@ -124,21 +131,27 @@ func main() {
 	mac := func(in []byte) []byte { m := hmac.New(sha256.New, der); m.Write(in); return m.Sum(nil) }
 
 	v := []vector{
+		// Accepted: one valid token per allowed algorithm.
 		{"rs256-valid", "an RS256 token signed by the published RSA key", good(rs, "rs-1"), all, "ok", ""},
 		{"es256-valid", "an ES256 token signed by the published P-256 key", good(es, "es-1"), all, "ok", ""},
 		{"eddsa-valid", "an EdDSA token signed by the published Ed25519 key", good(ed, "ed-1"), all, "ok", ""},
+		// Refused for the signature: a spliced or truncated one.
 		{"payload-tampered", "the signature of one payload on another payload", vp[0] + "." + otherClaims + "." + vp[2], all, "reject", "signature"},
 		{"signature-truncated", "the last byte of the signature removed (cut at a base64url boundary, so every decoder reads it as a one-byte-shorter signature)", validRS[:len(validRS)-2], all, "reject", "signature"},
+		// Refused for the algorithm: none, the HMAC confusion, one the caller does not allow.
 		{"alg-none", "alg none with an empty signature", token(hdr("none", "rs-1"), claims, func([]byte) []byte { return nil }), all, "reject", "algorithm"},
 		{"alg-hs256-confusion", "HS256 with the RSA public key as the HMAC secret (the classic confusion forgery)", token(hdr("HS256", "rs-1"), claims, mac), all, "reject", "algorithm"},
 		{"alg-not-allowed", "a valid ES256 token when the caller allows only RS256", good(es, "es-1"), []string{"RS256"}, "reject", "algorithm"},
+		// The key cases: the kid must name a key of the right type, use and size, stated for this algorithm and public only.
 		{"kid-unknown", "a valid-looking token naming a key that is not in the set", token(hdr("RS256", "no-such-key"), claims, rs.sign), all, "reject", "key"},
 		{"kid-wrong-type", "an RS256 header naming the EC key", token(hdr("RS256", "es-1"), claims, rs.sign), all, "reject", "key"},
 		{"key-stated-for-another-alg", "an ES256 token whose key says it is for RS256", token(hdr("ES256", "es-alg-rs"), claims, ecSign), all, "reject", "algorithm"},
 		{"key-for-encryption", "a correctly signed RS256 token under a key marked use=enc", token(hdr("RS256", "rs-enc"), claims, rs.sign), all, "reject", "key"},
 		{"key-with-private-member", "a correctly signed ES256 token under a key that carries its private member d", token(hdr("ES256", "es-private"), claims, ecSign), all, "reject", "key"},
 		{"key-too-weak", "a correctly signed RS256 token under a 1024-bit RSA key", token(hdr("RS256", "rs-weak"), claims, weak.sign), all, "reject", "key"},
+		// A correct signature in the wrong encoding.
 		{"es256-signature-der", "an ES256 signature in DER form instead of raw r || s", derES(hdr("ES256", "es-1"), claims, ek), all, "reject", "signature"},
+		// Malformed: anything but three base64url parts holding JSON objects.
 		{"four-parts", "a fourth dot-separated part", validRS + ".x", all, "reject", "malformed"},
 		{"two-parts", "no signature part", vp[0] + "." + vp[1], all, "reject", "malformed"},
 		{"header-not-base64", "a header that is not base64url", "!!!." + vp[1] + "." + vp[2], all, "reject", "malformed"},
@@ -146,6 +159,7 @@ func main() {
 		{"payload-not-object", "a payload that is a JSON array", signRaw(hdr("RS256", "rs-1"), "[]", rs.sign), all, "reject", "malformed"},
 		{"empty", "an empty string", "", all, "reject", "malformed"},
 	}
+	// The file's shape (version 1): both test suites read it as it is.
 	doc := map[string]any{
 		"version":     1,
 		"description": "Shared signature-layer vectors for the Go verifier and the Rust crate. A case passes when the verdict (ok or reject) and, for a reject, the code match.",
@@ -169,6 +183,7 @@ func must2[A, B any](a A, b B, err error) (A, B) {
 func indexDot(t string) (int, int) {
 	first := -1
 	for i := 0; i < len(t); i++ {
+		// The first dot ends the header, the second the payload.
 		if t[i] == '.' {
 			if first < 0 {
 				first = i
@@ -190,6 +205,7 @@ func derES(header, claims map[string]any, k *ecdsa.PrivateKey) string {
 
 // signRaw signs a header and a raw payload text (not necessarily an object).
 func signRaw(header map[string]any, payload string, sign func([]byte) []byte) string {
+	// The payload is encoded as given: json.Marshal would quote a string, and these cases need a payload that is not an object.
 	in := enc(must(json.Marshal(header))) + "." + enc([]byte(payload))
 	return in + "." + enc(sign([]byte(in)))
 }
